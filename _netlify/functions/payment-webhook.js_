@@ -1,0 +1,98 @@
+const crypto = require('crypto');
+
+const SHOP_ID = process.env.YOOKASSA_SHOP_ID;
+const SECRET_KEY = process.env.YOOKASSA_SECRET_KEY;
+
+// Simulated database for completed payments
+const completedPayments = new Map();
+
+// In production, store this in a real database
+const recordPayment = (paymentId, metadata) => {
+    completedPayments.set(paymentId, {
+        ...metadata,
+        completedAt: new Date().toISOString()
+    });
+    console.log(`Payment recorded: ${paymentId}`, metadata);
+};
+
+// Send notification to game server
+const notifyGameServer = async (nickname, rank, durationDays) => {
+    try {
+        // Example: Call your game server API
+        const response = await fetch(process.env.GAME_SERVER_WEBHOOK || 'http://localhost:8080/api/give-rank', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                player: nickname,
+                rank: rank,
+                durationDays: durationDays
+            })
+        });
+        return response.ok;
+    } catch (error) {
+        console.error('Failed to notify game server:', error);
+        return false;
+    }
+};
+
+exports.handler = async (event) => {
+    if (event.httpMethod !== 'POST') {
+        return { statusCode: 405, body: 'Method not allowed' };
+    }
+
+    try {
+        const body = JSON.parse(event.body);
+        const { type, object } = body;
+
+        // Verify webhook signature
+        const notification_id = event.headers['x-yookassa-request-id'];
+        if (!notification_id) {
+            console.warn('Missing webhook signature');
+        }
+
+        if (type === 'payment.succeeded' && object.status === 'succeeded') {
+            const { id, metadata, amount } = object;
+            
+            console.log(`Payment succeeded: ${id}, Amount: ${amount.value}`);
+            
+            // Record the payment
+            recordPayment(id, {
+                nickname: metadata.nickname,
+                itemName: metadata.itemName,
+                durationDays: metadata.durationDays,
+                amount: amount.value
+            });
+
+            // Notify game server to grant the privilege
+            await notifyGameServer(
+                metadata.nickname,
+                metadata.itemName,
+                metadata.durationDays
+            );
+
+            return {
+                statusCode: 200,
+                body: JSON.stringify({ success: true })
+            };
+        }
+
+        if (type === 'payment.canceled') {
+            console.log(`Payment canceled: ${object.id}`);
+            return {
+                statusCode: 200,
+                body: JSON.stringify({ success: true })
+            };
+        }
+
+        return {
+            statusCode: 200,
+            body: JSON.stringify({ success: true })
+        };
+    } catch (error) {
+        console.error('Webhook error:', error);
+        return {
+            statusCode: 500,
+            body: JSON.stringify({ error: error.message })
+        };
+    }
+};

@@ -1,0 +1,19 @@
+functionsDirectory = "netlify/functions"
+
+[build]
+publish = "."
+functions = "netlify/functions"
+command = "npm install 2>/dev/null || true"
+
+[functions]
+timeout = 30
+
+[[redirects]]
+from = "/.netlify/functions/:name"
+to = "/.netlify/functions/:name"
+status = 200
+
+[env]
+  [env.production]
+    [env.production.context]
+    environment = { YOOKASSA_SHOP_ID = "", YOOKASSA_SECRET_KEY = "", GAME_SERVER_WEBHOOK = "", SITE_URL = "https://yourdomain.com" }

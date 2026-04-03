@@ -1,0 +1,320 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const url = require('url');
+
+const PORT = process.env.PORT || 3000;
+const HOSTNAME = 'localhost';
+
+// Fake payment database
+const payments = new Map();
+let paymentCounter = 1;
+
+// Mock YooKassa payment data
+const createMockPayment = (amountRub, nickname, itemName, durationDays) => {
+    const paymentId = `test_${Date.now()}_${paymentCounter++}`;
+    const confirmationToken = require('crypto').randomBytes(16).toString('hex');
+    
+    payments.set(paymentId, {
+        id: paymentId,
+        status: 'pending',
+        amount: {
+            value: amountRub.toString(),
+            currency: 'RUB'
+        },
+        nickname: nickname,
+        itemName: itemName,
+        durationDays: durationDays,
+        createdAt: new Date().toISOString(),
+        confirmationToken: confirmationToken
+    });
+
+    return {
+        id: paymentId,
+        status: 'pending',
+        amount: {
+            value: amountRub.toString(),
+            currency: 'RUB'
+        },
+        confirmation: {
+            type: 'redirect',
+            confirmation_url: `http://${HOSTNAME}:${PORT}/confirm-payment?payment_id=${paymentId}&token=${confirmationToken}`
+        },
+        description: `${itemName} для ${nickname} ${durationDays ? `(${durationDays}д)` : ''}`
+    };
+};
+
+// Request handler
+const requestHandler = (req, res) => {
+    const parsedUrl = url.parse(req.url, true);
+    const pathname = parsedUrl.pathname;
+    const query = parsedUrl.query;
+
+    // CORS headers
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+        res.writeHead(200);
+        res.end();
+        return;
+    }
+
+    // API endpoint: Create payment
+    if (pathname === '/api/create-payment' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            try {
+                const payload = JSON.parse(body);
+                const { amountRub, nickname, itemName, durationDays } = payload;
+
+                if (!amountRub || !nickname || !itemName) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({
+                        error: 'Missing required fields',
+                        details: 'amountRub, nickname, itemName are required'
+                    }));
+                    return;
+                }
+
+                const mockPayment = createMockPayment(amountRub, nickname, itemName, durationDays);
+                
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({
+                    checkoutUrl: mockPayment.confirmation.confirmation_url,
+                    paymentId: mockPayment.id
+                }));
+            } catch (error) {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: error.message }));
+            }
+        });
+        return;
+    }
+
+    // Page: Confirm payment
+    if (pathname === '/confirm-payment' && req.method === 'GET') {
+        const paymentId = query.payment_id;
+        const token = query.token;
+        const payment = payments.get(paymentId);
+
+        if (!payment || payment.confirmationToken !== token) {
+            res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<h1>❌ Платёж не найден</h1><p><a href="/">← Вернуться на главную</a></p>');
+            return;
+        }
+
+        const html = `
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Подтверждение платежа</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        .container {
+            background: white;
+            border-radius: 12px;
+            padding: 40px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            text-align: center;
+            max-width: 500px;
+        }
+        h1 { color: #333; margin-bottom: 20px; }
+        .payment-info {
+            background: #f5f5f5;
+            padding: 20px;
+            border-radius: 8px;
+            margin: 20px 0;
+            text-align: left;
+        }
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px solid #ddd;
+        }
+        .info-row:last-child { border-bottom: none; }
+        .info-label { font-weight: bold; color: #555; }
+        .info-value { color: #333; }
+        button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 14px 28px;
+            border-radius: 6px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            margin: 10px 5px;
+            transition: transform 0.2s;
+        }
+        button:hover { transform: translateY(-2px); }
+        button.cancel { background: #999; }
+        .status { margin-top: 20px; padding: 15px; border-radius: 6px; }
+        .success { background: #d4edda; color: #155724; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>💳 Подтверждение платежа</h1>
+        <div class="payment-info">
+            <div class="info-row">
+                <span class="info-label">Ник игрока:</span>
+                <span class="info-value">${payment.nickname}</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Товар:</span>
+                <span class="info-value">${payment.itemName}</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Срок:</span>
+                <span class="info-value">${payment.durationDays || 'Разовая'}</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Сумма:</span>
+                <span class="info-value"><strong>${payment.amount.value} ₽</strong></span>
+            </div>
+        </div>
+        <button onclick="confirmPayment('${paymentId}')">✅ Подтвердить платёж</button>
+        <button class="cancel" onclick="location.href='/'">❌ Отменить</button>
+        <div id="status"></div>
+    </div>
+
+    <script>
+        async function confirmPayment(paymentId) {
+            const btn = event.target;
+            btn.disabled = true;
+            btn.textContent = '⏳ Обработка...';
+
+            try {
+                const response = await fetch('/api/confirm-payment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ paymentId })
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    document.getElementById('status').innerHTML = 
+                        '<div class="status success">✅ Платёж успешно обработан! Редирект...</div>';
+                    setTimeout(() => window.location.href = '/', 3000);
+                } else {
+                    throw new Error(data.error || 'Unknown error');
+                }
+            } catch (error) {
+                document.getElementById('status').innerHTML = 
+                    '<div class="status" style="background: #f8d7da; color: #721c24;">❌ ' + error.message + '</div>';
+            }
+        }
+    </script>
+</body>
+</html>`;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(html);
+        return;
+    }
+
+    // API: Confirm payment
+    if (pathname === '/api/confirm-payment' && req.method === 'POST') {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.on('end', () => {
+            try {
+                const { paymentId } = JSON.parse(body);
+                const payment = payments.get(paymentId);
+
+                if (!payment) {
+                    res.writeHead(404, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: 'Payment not found' }));
+                    return;
+                }
+
+                payment.status = 'succeeded';
+                payment.succeededAt = new Date().toISOString();
+
+                console.log(`\n✅ ПЛАТЁЖ УСПЕШНО ОБРАБОТАН:`);
+                console.log(`   Игрок: ${payment.nickname}`);
+                console.log(`   Привилегия: ${payment.itemName}`);
+                console.log(`   Срок: ${payment.durationDays || 'Разовая'} дней`);
+                console.log(`   Сумма: ${payment.amount.value} ₽\n`);
+
+                res.writeHead(200, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ success: true }));
+            } catch (error) {
+                res.writeHead(500, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({ error: error.message }));
+            }
+        });
+        return;
+    }
+
+    // API: Payment status
+    if (pathname === '/api/payment-status' && req.method === 'GET') {
+        const paymentId = query.payment_id;
+        const payment = payments.get(paymentId);
+
+        if (!payment) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Payment not found' }));
+            return;
+        }
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(payment));
+        return;
+    }
+
+    // Admin panel
+    if (pathname === '/admin') {
+        const adminHtml = fs.readFileSync(path.join(__dirname, 'admin.html'), 'utf8');
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(adminHtml);
+        return;
+    }
+
+    // Static files
+    let filePath = pathname === '/' ? '/index.html' : pathname;
+    filePath = path.join(__dirname, filePath);
+
+    fs.readFile(filePath, (err, content) => {
+        if (err) {
+            res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end('<h1>404 - Файл не найден</h1>');
+            return;
+        }
+
+        const ext = path.extname(filePath);
+        const mimeTypes = {
+            '.html': 'text/html; charset=utf-8',
+            '.css': 'text/css',
+            '.js': 'text/javascript',
+            '.json': 'application/json'
+        };
+
+        const contentType = mimeTypes[ext] || 'text/plain';
+        res.writeHead(200, { 'Content-Type': contentType });
+        res.end(content);
+    });
+};
+
+const server = http.createServer(requestHandler);
+
+server.listen(PORT, HOSTNAME, () => {
+    console.log(`\n🚀 Сервер запущен!`);
+    console.log(`📍 http://localhost:${PORT}`);
+    console.log(`🔧 Панель тестирования: http://localhost:${PORT}/admin`);
+    console.log(`\n⏸  Для остановки нажмите Ctrl+C\n`);
+});

@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🔧 Admin - Тестирование платежей</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #1a1a1a;
+            color: #fff;
+            font-family: 'Courier New', monospace;
+            padding: 20px;
+        }
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+        }
+        h1 { margin-bottom: 30px; text-align: center; color: #ff5938; }
+        .card {
+            background: #2a2a2a;
+            border: 2px solid #ff5938;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        input, select {
+            width: 100%;
+            padding: 12px;
+            margin: 10px 0;
+            background: #333;
+            border: 1px solid #444;
+            color: #fff;
+            border-radius: 4px;
+            font-family: inherit;
+        }
+        button {
+            width: 100%;
+            padding: 14px;
+            background: linear-gradient(100deg, #ff673b, #ef4e2c);
+            border: none;
+            color: white;
+            border-radius: 4px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 10px;
+            font-size: 16px;
+        }
+        button:hover { opacity: 0.9; transform: translateY(-2px); }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .success { background: #4caf50; }
+        .error { background: #f44336; }
+        .info { font-size: 13px; color: #aaa; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔧 CrimsonDonate - Тестирование платежей</h1>
+
+        <div class="card">
+            <h2>💰 Создать тестовый платёж</h2>
+            <input type="text" id="nickname" placeholder="Ник игрока" value="TestPlayer">
+            <select id="rank">
+                <option value="VIP">🌟 VIP - 50 ₽</option>
+                <option value="Premium">💎 PREMIUM - 120 ₽</option>
+                <option value="Gold">👑 GOLD - 250 ₽</option>
+                <option value="Platinum">⚡ PLATINUM - 450 ₽</option>
+                <option value="Titan">⚡ TITAN - 800 ₽</option>
+                <option value="Hellfire">🔥 HELLFIRE - 1200 ₽</option>
+                <option value="Nightmare">🌙 NIGHTMARE - 1800 ₽</option>
+                <option value="Godlike">✨ GODLIKE - 3000 ₽</option>
+            </select>
+            <select id="duration">
+                <option value="30">30 дней</option>
+                <option value="90">90 дней</option>
+                <option value="180">180 дней</option>
+                <option value="forever">Навсегда</option>
+            </select>
+            <button onclick="createPayment()">🚀 Открыть платёж</button>
+            <div id="status" class="info"></div>
+        </div>
+
+        <div class="card">
+            <h2>⚡ Быстрые тесты</h2>
+            <button onclick="quickTest('VIP', 50)" style="margin-top: 0;">Тест VIP (50₽)</button>
+            <button onclick="quickTest('Gold', 250)">Тест GOLD (250₽)</button>
+            <button onclick="quickTest('Godlike', 3000)">Тест GODLIKE (3000₽)</button>
+            <div class="info">Нажмите, чтобы создать платёж с уникальным ником и открыть страницу подтверждения</div>
+        </div>
+    </div>
+
+    <script>
+        const priceConfig = {
+            VIP: 50,
+            Premium: 120,
+            Gold: 250,
+            Platinum: 450,
+            Titan: 800,
+            Hellfire: 1200,
+            Nightmare: 1800,
+            Godlike: 3000
+        };
+
+        async function createPayment() {
+            const nickname = document.getElementById('nickname').value;
+            const rank = document.getElementById('rank').value;
+            const duration = document.getElementById('duration').value;
+            const statusDiv = document.getElementById('status');
+
+            if (!nickname || nickname.trim() === '') {
+                statusDiv.innerHTML = '❌ Введите ник игрока!';
+                return;
+            }
+
+            statusDiv.innerHTML = '⏳ Создание платежа...';
+
+            try {
+                const response = await fetch('/api/create-payment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        amountRub: priceConfig[rank],
+                        nickname: nickname,
+                        itemName: rank,
+                        durationDays: duration === 'forever' ? null : duration
+                    })
+                });
+
+                const data = await response.json();
+
+                if (response.ok && data.checkoutUrl) {
+                    statusDiv.innerHTML = '✅ Платёж создан! Переходим...';
+                    setTimeout(() => {
+                        window.location.href = data.checkoutUrl;
+                    }, 1000);
+                } else {
+                    throw new Error(data.error || 'Unknown error');
+                }
+            } catch (error) {
+                statusDiv.innerHTML = '❌ ' + error.message;
+            }
+        }
+
+        async function quickTest(rank, amount) {
+            const nickname = 'Test_' + Date.now();
+            try {
+                const response = await fetch('/api/create-payment', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        amountRub: amount,
+                        nickname: nickname,
+                        itemName: rank,
+                        durationDays: 30
+                    })
+                });
+
+                const data = await response.json();
+                if (data.checkoutUrl) {
+                    window.location.href = data.checkoutUrl;
+                }
+            } catch (error) {
+                alert('Ошибка: ' + error.message);
+            }
+        }
+    </script>
+</body>
+</html>
